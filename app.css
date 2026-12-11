@@ -717,3 +717,6 @@ button.xcard{cursor:pointer}
   .spotwrap canvas{width:100%!important;height:auto!important;max-height:none!important}
   .spotmid{display:none}
 }
+.lhelp{margin-top:18px;padding:12px;border-top:2px dashed #e5dccb;display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.lhelp small{color:#8a7a70;font-size:14px;margin-bottom:6px}
+.lhelp .mbtn{font-size:17px;padding:10px}

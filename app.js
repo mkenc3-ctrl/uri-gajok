@@ -599,7 +599,7 @@ function render(){
   var me = V.id ? mem(V.id) : null;
   if(me) document.documentElement.style.setProperty('--me', me.color);
   if(window.Games) Games.stop();
-  var f = {cal:vCal, money:vMoney, who:vWho, login:vLogin, shop:vShop, home:vHome, me:(me && !me.kid ? vParent : vKid), hw:vHw, out:vOut, free:vFree, report:vReport,
+  var f = {cal:vCal, money:vMoney, who:vWho, login:vLogin, newpw:vNewPw, shop:vShop, home:vHome, me:(me && !me.kid ? vParent : vKid), hw:vHw, out:vOut, free:vFree, report:vReport,
            praise:vPraise, kid:vKidView, settings:vSettings, games:vGames, play:vPlay, chat:vChat, qa:vQa, vote:vVote, books:vBooks}[V.screen] || vHome;
   app.innerHTML = f(me);
   navBar(me);
@@ -1827,6 +1827,24 @@ app.addEventListener('click', function(e){
     case 'rwadd': keepRw(); V.tmp.rw.push({id:uid(), ic:'🎁', nm:'', cost:50}); render(); break;
     case 'rwdel': keepRw(); V.tmp.rw.splice(+v, 1); render(); break;
     case 'tologin': go('login'); break;
+    case 'forgot': (async function(){
+      var em = (document.getElementById('lemail')||{}).value; em = (em||'').trim();
+      if(!em){ toast('위 칸에 가족 계정 이메일을 먼저 넣어 주세요'); return; }
+      if(!confirm(em+' 로 「새 비밀번호 정하기」 메일을 보낼까요?')) return;
+      try{ await Cloud.sendReset(em); alert('📧 메일을 보냈어요.\n\n1. '+em+' 메일함을 열어요 (안 보이면 스팸함도)\n2. 메일의 링크를 이 휴대폰에서 눌러요\n3. 새 비밀번호를 두 번 넣으면 끝!'); }
+      catch(err){ toast('메일을 보내지 못했어요. 잠시 뒤 다시 눌러 주세요 (1시간에 몇 번만 보낼 수 있어요)', {kind:'no'}); }
+    })(); break;
+    case 'relogin': if(confirm('이 휴대폰의 로그인 기억만 지우고 처음부터 다시 시작할까요?\n가족 자료·사진은 서버에 그대로 있어요.')){ Cloud.resetLocal().then(function(){ location.replace(location.pathname); }); } break;
+    case 'newpw': (async function(){
+      var a = document.getElementById('npw1').value, b = document.getElementById('npw2').value;
+      if(a.length<6){ toast('6자리 이상으로 넣어 주세요'); return; }
+      if(a!==b){ toast('두 칸이 서로 달라요. 다시 넣어 주세요'); return; }
+      try{ await Cloud.setPassword(a); }catch(err){ toast('바꾸지 못했어요. 메일 링크를 다시 받아 주세요', {kind:'no'}); return; }
+      toast('✅ 새 비밀번호로 정했어요', {kind:'ok'});
+      app.innerHTML = '<div class="loading">☁️ 가족 소식 불러오는 중…</div>';
+      try{ await cloudStart(); }catch(err){}
+      go('home');
+    })(); break;
     case 'offline': try{ sessionStorage.setItem('fam-offline','1'); }catch(err){} go('home'); break;
     case 'logout': if(confirm('이 기기에서 로그아웃할까요?')){ Cloud.logout().then(function(){ synced = false; go('login'); }); } break;
     case 'uplocal': uploadLocalPhotos(); break;
@@ -2104,7 +2122,20 @@ function vLogin(){
     '<input class="inp" id="lemail" type="email" autocomplete="username" placeholder="가족 계정 이메일" style="margin-top:8px" value="'+esc((function(){ try{ return localStorage.getItem('fam-email')||''; }catch(e){ return ''; } })())+'">'+
     '<input class="inp" id="lpw" type="password" autocomplete="current-password" placeholder="비밀번호" style="margin-top:8px">'+
     '<button class="big" style="background:#4f8cff" data-act="login">들어가기</button>'+
-    '<button class="big ghost" data-act="offline">인터넷 없이 이 기기만 쓰기</button></div>';
+    '<button class="big ghost" data-act="offline">인터넷 없이 이 기기만 쓰기</button>'+
+    '<div class="lhelp"><b>들어가지지 않나요?</b>'+
+    '<button class="mbtn" data-act="forgot">🔑 비밀번호를 잊었어요</button>'+
+    '<small>가족 계정 메일로 「새 비밀번호 정하기」 링크를 보내요.</small>'+
+    '<button class="mbtn ghost" data-act="relogin">🔄 처음부터 다시 들어가기</button>'+
+    '<small>이 휴대폰의 로그인 기억만 지우고 처음 화면부터 다시 시작해요. 가족 자료·사진은 그대로예요.</small></div></div>';
+}
+function vNewPw(){
+  return '<div class="top"><h1>🏠 우리 가족 하루</h1></div>'+
+    '<div class="section" style="text-align:center"><div style="font-size:72px">🔑</div><h2>새 비밀번호 정하기</h2>'+
+    '<p style="color:#8a7a70">가족 모두 같은 계정을 써요.<br>정한 비밀번호는 가족에게도 알려 주세요.</p>'+
+    '<input class="inp" id="npw1" type="password" autocomplete="new-password" placeholder="새 비밀번호 (6자리 이상)" style="margin-top:8px">'+
+    '<input class="inp" id="npw2" type="password" autocomplete="new-password" placeholder="한 번 더" style="margin-top:8px">'+
+    '<button class="big" style="background:#4f8cff" data-act="newpw">이 비밀번호로 정하기</button></div>';
 }
 async function doLogin(){
   var em = document.getElementById('lemail').value.trim(), pw = document.getElementById('lpw').value;
@@ -2162,6 +2193,7 @@ async function boot(){
   load();
   var cloudOk = false;
   try{ cloudOk = !!(window.Cloud && await Cloud.init()); }catch(e){ cloudOk = false; }
+  if(cloudOk && Cloud.recovery && Cloud.user){ V.screen = 'newpw'; render(); return; }
   if(cloudOk && !Cloud.user && !sessionStorage.getItem('fam-offline')){ V.screen = 'login'; render(); return; }
   if(cloudOk && Cloud.user && Cloud.stale){
     toast('📶 인터넷이 약해요. 이 기기 기록으로 보여 주고, 연결되면 저절로 이어져요', {say:false});

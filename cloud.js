@@ -21,9 +21,11 @@ var Cloud = {
     /* 로그인 기억이 지워졌으면 예비 사본에서 되살림 */
     try{ if(!localStorage.getItem(KEY)){ var b = await bakGet(); if(b) localStorage.setItem(KEY, b); } }catch(e){}
     try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
-    sb = window.supabase.createClient(C.url, C.anonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storageKey:KEY}});
+    Cloud.recovery = /type=recovery/.test(location.hash||'');
+    sb = window.supabase.createClient(C.url, C.anonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true, storageKey:KEY}});
     Cloud.on = true;
     sb.auth.onAuthStateChange(function(ev, s){
+      if(ev==='PASSWORD_RECOVERY') Cloud.recovery = true;
       setTimeout(function(){
         try{
           if(s){ var v = localStorage.getItem(KEY); if(v) bakSet(v); }
@@ -49,6 +51,28 @@ var Cloud = {
     try{ var s = (await sb.auth.getSession()).data.session; if(s){ Cloud.user = s.user; Cloud.stale = false; return true; } }catch(e){}
     if(!hasStored()){ Cloud.user = null; Cloud.stale = false; }
     return false;
+  },
+  /* 비밀번호를 잊었을 때: 가족 계정 메일로 새 비밀번호 정하기 링크 보내기 */
+  sendReset: async function(email){
+    var r = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname});
+    if(r.error) throw r.error;
+    try{ localStorage.setItem('fam-email', email); }catch(e){}
+  },
+  /* 메일 링크로 들어온 뒤 새 비밀번호 정하기 (본인이 직접 입력) */
+  setPassword: async function(pw){
+    var r = await sb.auth.updateUser({password: pw});
+    if(r.error) throw r.error;
+    Cloud.recovery = false;
+    var s = (await sb.auth.getSession()).data.session; Cloud.user = s ? s.user : Cloud.user;
+    try{ history.replaceState(null, '', location.pathname); }catch(e){}
+  },
+  /* 처음부터 다시: 이 기기의 로그인 정보만 지움 (서버 가족 자료·사진은 그대로) */
+  resetLocal: async function(){
+    try{ if(sb) await sb.auth.signOut({scope:'local'}); }catch(e){}
+    try{ localStorage.removeItem(KEY); }catch(e){}
+    await bakSet(null);
+    try{ sessionStorage.clear(); }catch(e){}
+    Cloud.user = null; Cloud.stale = false;
   },
   login: async function(email, pw){
     var r = await sb.auth.signInWithPassword({email: email, password: pw});
