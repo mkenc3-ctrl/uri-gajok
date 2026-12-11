@@ -5,24 +5,58 @@ var C = window.FAMILY_CONFIG || {}, sb = null, BUCKET = 'photos';
 function loadScript(src){
   return new Promise(function(ok){ var t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = ok; document.head.appendChild(t); });
 }
+var KEY = 'sb-' + String(C.url||'').replace(/^https?:\/\//,'').split('.')[0] + '-auth-token';
+function hasStored(){ try{ return !!localStorage.getItem(KEY); }catch(e){ return false; } }
+function storedUser(){ try{ var j = JSON.parse(localStorage.getItem(KEY)||'null'); return j && (j.user || (j.currentSession && j.currentSession.user)) || null; }catch(e){ return null; } }
+/* 로그인 기억 예비 사본(IndexedDB) — 휴대폰이 저장 칸 하나를 지워도 다시 로그인하지 않게 */
+function bakDb(){ return new Promise(function(ok){ try{ var r = indexedDB.open('fam-auth', 1); r.onupgradeneeded = function(){ r.result.createObjectStore('kv'); }; r.onsuccess = function(){ ok(r.result); }; r.onerror = function(){ ok(null); }; }catch(e){ ok(null); } }); }
+async function bakGet(){ var db = await bakDb(); if(!db) return null; return new Promise(function(ok){ try{ var q = db.transaction('kv').objectStore('kv').get('t'); q.onsuccess = function(){ ok(q.result||null); }; q.onerror = function(){ ok(null); }; }catch(e){ ok(null); } }); }
+async function bakSet(v){ var db = await bakDb(); if(!db) return; return new Promise(function(ok){ try{ var t = db.transaction('kv','readwrite'), o = t.objectStore('kv'); if(v) o.put(v,'t'); else o.delete('t'); t.oncomplete = ok; t.onerror = ok; }catch(e){ ok(); } }); }
 var Cloud = {
   on: false, user: null,
   init: async function(){
     if(!C.url || !C.anonKey) return false;
     if(!window.supabase) await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js');
     if(!window.supabase) return false;
-    sb = window.supabase.createClient(C.url, C.anonKey);
+    /* 로그인 기억이 지워졌으면 예비 사본에서 되살림 */
+    try{ if(!localStorage.getItem(KEY)){ var b = await bakGet(); if(b) localStorage.setItem(KEY, b); } }catch(e){}
+    try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
+    sb = window.supabase.createClient(C.url, C.anonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storageKey:KEY}});
     Cloud.on = true;
-    var s = (await sb.auth.getSession()).data.session;
+    sb.auth.onAuthStateChange(function(ev, s){
+      setTimeout(function(){
+        try{
+          if(s){ var v = localStorage.getItem(KEY); if(v) bakSet(v); }
+          else if(ev==='SIGNED_OUT') bakSet(null);
+        }catch(e){}
+      }, 0);
+    });
+    /* 휴대폰이 막 켜져 인터넷이 느리면 바로 로그인 화면으로 보내지 않고 몇 번 더 해 봄 */
+    var s = null;
+    for(var i=0;i<3;i++){
+      try{ s = (await sb.auth.getSession()).data.session; }catch(e){ s = null; }
+      if(s || !hasStored()) break;
+      await new Promise(function(ok){ setTimeout(ok, 1500); });
+    }
     Cloud.user = s ? s.user : null;
+    Cloud.stale = false;
+    /* 그래도 안 되면(인터넷 끊김) 기억해 둔 로그인으로 들어가고, 인터넷이 돌아오면 다시 연결 */
+    if(!s && hasStored()){ Cloud.user = storedUser(); Cloud.stale = !!Cloud.user; }
     return true;
+  },
+  retry: async function(){
+    if(!sb || !Cloud.stale) return false;
+    try{ var s = (await sb.auth.getSession()).data.session; if(s){ Cloud.user = s.user; Cloud.stale = false; return true; } }catch(e){}
+    if(!hasStored()){ Cloud.user = null; Cloud.stale = false; }
+    return false;
   },
   login: async function(email, pw){
     var r = await sb.auth.signInWithPassword({email: email, password: pw});
     if(r.error) throw r.error;
-    Cloud.user = r.data.user;
+    Cloud.user = r.data.user; Cloud.stale = false;
+    try{ localStorage.setItem('fam-email', email); }catch(e){}
   },
-  logout: async function(){ await sb.auth.signOut(); Cloud.user = null; },
+  logout: async function(){ await sb.auth.signOut(); Cloud.user = null; Cloud.stale = false; try{ localStorage.removeItem(KEY); }catch(e){} await bakSet(null); },
   fetchAll: async function(){
     var all = [], from = 0;
     for(;;){

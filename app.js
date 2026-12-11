@@ -2101,7 +2101,7 @@ function vLogin(){
   return '<div class="top"><h1>🏠 우리 가족 하루</h1></div>'+
     '<div class="section" style="text-align:center"><div style="font-size:72px">☁️</div><h2>가족 계정으로 들어가요</h2>'+
     '<p style="color:#8a7a70">이 휴대폰에서 한 번만 하면 계속 기억해요.<br>가족 모두 같은 계정을 써요.</p>'+
-    '<input class="inp" id="lemail" type="email" autocomplete="username" placeholder="가족 계정 이메일" style="margin-top:8px">'+
+    '<input class="inp" id="lemail" type="email" autocomplete="username" placeholder="가족 계정 이메일" style="margin-top:8px" value="'+esc((function(){ try{ return localStorage.getItem('fam-email')||''; }catch(e){ return ''; } })())+'">'+
     '<input class="inp" id="lpw" type="password" autocomplete="current-password" placeholder="비밀번호" style="margin-top:8px">'+
     '<button class="big" style="background:#4f8cff" data-act="login">들어가기</button>'+
     '<button class="big ghost" data-act="offline">인터넷 없이 이 기기만 쓰기</button></div>';
@@ -2163,7 +2163,9 @@ async function boot(){
   var cloudOk = false;
   try{ cloudOk = !!(window.Cloud && await Cloud.init()); }catch(e){ cloudOk = false; }
   if(cloudOk && !Cloud.user && !sessionStorage.getItem('fam-offline')){ V.screen = 'login'; render(); return; }
-  if(cloudOk && Cloud.user){
+  if(cloudOk && Cloud.user && Cloud.stale){
+    toast('📶 인터넷이 약해요. 이 기기 기록으로 보여 주고, 연결되면 저절로 이어져요', {say:false});
+  } else if(cloudOk && Cloud.user){
     app.innerHTML = '<div class="loading">☁️ 가족 소식 불러오는 중…</div>';
     try{ await cloudStart(); }catch(e){ toast('서버에 연결하지 못했어요. 이 기기 기록으로 보여 줄게요'); }
   }
@@ -2186,4 +2188,13 @@ document.getElementById('proofin').addEventListener('change', function(e){ if(e.
 app.addEventListener('change', function(e){ if((e.target.id==='photofile' || e.target.classList.contains('photoup')) && e.target.files.length) uploadPicked(e.target.files); });
 boot();
 document.addEventListener('visibilitychange', function(){ if(!document.hidden && ['home','me','free','kid'].indexOf(V.screen)>=0) render(); });
+/* 인터넷이 약해 기억한 로그인으로 들어왔을 때: 연결되면 서버와 다시 이음 */
+async function cloudRetry(){
+  if(!(window.Cloud && Cloud.on && Cloud.stale)) return;
+  if(await Cloud.retry()){ try{ await cloudStart(); toast('☁️ 가족 서버에 다시 연결됐어요', {kind:'ok', say:false}); }catch(e){} render(); }
+  else if(!Cloud.user){ V.screen = 'login'; render(); }
+}
+window.addEventListener('online', cloudRetry);
+document.addEventListener('visibilitychange', function(){ if(!document.hidden) cloudRetry(); });
+setInterval(cloudRetry, 30000);
 })();
